@@ -793,8 +793,40 @@
     if (pdfInvoices.length && oQty && oQty !== pQty)
       warns.push('Shipped qty across ' + pdfInvoices.length + ' PDF(s) is <b>' + pQty + '</b>, Order qty is <b>' + oQty + '</b>' +
                  (pQty < oQty ? ' — a PDF may be missing.' : '.'));
-    $('pdfWarn').innerHTML = warns.length ? '⚠️ ' + warns.join('<br>⚠️ ') : '';
-    $('pdfWarn').classList.toggle('hidden', !warns.length);
+    let html = warns.length ? '⚠️ ' + warns.join('<br>⚠️ ') : '';
+    if (pdfInvoices.length && oQty && oQty !== pQty) html += qtyDiffTable();
+    $('pdfWarn').innerHTML = html;
+    $('pdfWarn').classList.toggle('hidden', !html);
+  }
+
+  // Product-wise Order qty vs PDF shipped qty (only the rows that differ)
+  function qtyDiffTable() {
+    const rows = [];   // { name, o, p }
+    const findRow = name => {
+      const k = norm(name);
+      return rows.find(r => r.k === k) || rows.find(r => k && r.k && (r.k.includes(k) || k.includes(r.k)));
+    };
+    (order ? order.items : []).forEach(i => {
+      const name = String(i.prod || '').trim() || '(no product name)';
+      let r = findRow(name);
+      if (!r) { r = { name, k: norm(name), o: 0, p: 0 }; rows.push(r); }
+      r.o += Number(i.qty) || 0;
+    });
+    pdfInvoices.forEach(inv => inv.items.forEach(i => {
+      let r = findRow(i.prod);
+      if (!r) { r = { name: i.prod, k: norm(i.prod), o: 0, p: 0 }; rows.push(r); }
+      r.p += Number(i.qty) || 0;
+    }));
+    const diff = rows.filter(r => r.o !== r.p);
+    if (!diff.length) return '';
+    return '<table style="margin-top:8px;background:#fff;border-radius:8px;font-size:12.5px">' +
+      '<thead><tr><th>Product</th><th class="num">Order</th><th class="num">PDF shipped</th><th class="num">Diff</th><th>Note</th></tr></thead><tbody>' +
+      diff.map(r => {
+        const d = r.p - r.o;
+        const note = !r.o ? 'Not in order (or name differs)' : !r.p ? 'Not on any PDF' : d < 0 ? 'Short shipped' : 'Extra shipped';
+        return '<tr><td>' + esc(r.name) + '</td><td class="num">' + r.o + '</td><td class="num">' + r.p + '</td>' +
+               '<td class="num" style="color:' + (d < 0 ? 'var(--bad)' : 'var(--ok)') + ';font-weight:700">' + (d > 0 ? '+' : '') + d + '</td><td>' + note + '</td></tr>';
+      }).join('') + '</tbody></table>';
   }
 
   // drag & drop
