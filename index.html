@@ -470,15 +470,36 @@
                     .sort(function(p, q) { return q.y - p.y; });
       return c.length ? c[0].str.trim() : '';
     };
+    // value printed to the right of a label on the same row (layout B: "Invoice No. X   Dated Y")
+    var valueRight = function(lbl) {
+      var c = tokens.filter(function(t) { return near(t.y, lbl.y, 2.5) && t.x > lbl.x + 2 && t.x < lbl.x + 200 && t.str.trim() !== ':'; })
+                    .sort(function(p, q) { return p.x - q.x; });
+      return c.length ? c[0].str.replace(/^:\s*/, '').trim() : '';
+    };
+    var looksInvNo = function(v) { return /\d/.test(v) && /[\/-]/.test(v) && !/\s/.test(v); };
+    var looksDate = function(v) { return /^\d{1,2}[-\/.\s]([A-Za-z]{3}|\d{1,2})[-\/.\s]\d{2,4}$/.test(v); };
     var h = { company: '', buyer: '', invoiceNo: '', invoiceDate: '' };
     var invLbl = tokens.find(function(t) { return /^invoice\s*no\.?$/i.test(t.str.trim()); });
     var leftLimit = invLbl ? invLbl.x - 10 : 300;
     if (invLbl) {
       h.invoiceNo = valueBelow(invLbl);
+      if (!looksInvNo(h.invoiceNo)) h.invoiceNo = valueRight(invLbl);
       var datedLbl = tokens.find(function(t) { return /^dated$/i.test(t.str.trim()) && near(t.y, invLbl.y, 3); });
-      if (datedLbl) h.invoiceDate = valueBelow(datedLbl);
-      // Seller name = left-column text on the same row as the "Invoice No." label
+      if (datedLbl) {
+        h.invoiceDate = valueBelow(datedLbl);
+        if (!looksDate(h.invoiceDate)) h.invoiceDate = valueRight(datedLbl);
+      }
+      // Layout A: seller name = left-column text on the same row as the "Invoice No." label
       h.company = lineText(tokens.filter(function(t) { return t.x < leftLimit && near(t.y, invLbl.y, 5); }));
+      // Layout B: seller name = first text line under the "Ref. No." (or "Invoice No.") row
+      if (!h.company) {
+        var refLbl = tokens.find(function(t) { return /^ref\.?\s*no\.?$/i.test(t.str.trim()) && t.y < invLbl.y; }) || invLbl;
+        var under = tokens.filter(function(t) { return t.y < refLbl.y - 3 && t.y > refLbl.y - 30; });
+        if (under.length) {
+          var uy = Math.max.apply(null, under.map(function(t) { return t.y; }));
+          h.company = lineText(under.filter(function(t) { return near(t.y, uy, 1.5); }));
+        }
+      }
     }
     var buyerLbl = tokens.find(function(t) { return /buyer\s*\(\s*bill\s*to\s*\)/i.test(t.str); });
     if (buyerLbl) {
@@ -486,6 +507,14 @@
       if (below.length) {
         var topY = Math.max.apply(null, below.map(function(t) { return t.y; }));
         h.buyer = lineText(below.filter(function(t) { return near(t.y, topY, 1.5); }));
+      }
+    }
+    // Layout B: "Party : <name>"
+    if (!h.buyer) {
+      var partyLbl = tokens.find(function(t) { return /^party\s*:?/i.test(t.str.trim()); });
+      if (partyLbl) {
+        var inline = partyLbl.str.trim().replace(/^party\s*:?\s*/i, '');
+        h.buyer = inline || lineText(tokens.filter(function(t) { return near(t.y, partyLbl.y, 2.5) && t.x > partyLbl.x + 2; }));
       }
     }
     h.buyer = h.buyer.replace(/\s*,\s*/g, ', ').replace(/,\s*$/, '');
