@@ -341,11 +341,22 @@
     return Object.keys(productsBySegment).find(k => k.trim().toLowerCase() === (seg || '').trim().toLowerCase()) || null;
   }
 
+  // PDF invoices: Product/Unit/Qty come from the PDF, Segment is optional (product may not be in Products sheet)
+  function segOptional() { return mode === 'pdf'; }
+  function rowBad(i) { return (!i.seg && !segOptional()) || !i.prod || !i.unit || !i.qty; }
+
   function onSegmentChange() {
     const s = $('cmbSegment').value, p = $('txtProduct');
+    const keep = p.value; // e.g. the PDF product name while editing a row
     p.innerHTML = '<option value="">Select Product</option>';
-    p.disabled = !s;
-    (productsBySegment[s] || []).slice().sort().forEach(x => p.add(new Option(x, x)));
+    p.disabled = !s && !keep;
+    const list = productsBySegment[s] || [];
+    list.slice().sort().forEach(x => p.add(new Option(x, x)));
+    if (keep) {
+      const hit = list.find(x => norm(x) === norm(keep));
+      if (!hit) p.add(new Option(keep + ' (not in Products)', keep));
+      p.value = hit || keep;
+    }
   }
   function onProductChange() {
     const u = extractUnit($('txtProduct').value);
@@ -748,7 +759,7 @@
     return {
       qty: inv.items.reduce((s, x) => s + (Number(x.qty) || 0), 0),
       amt: inv.items.reduce((s, x) => s + (Number(x.amount) || 0), 0),
-      missing: inv.items.filter(x => !x.seg || !x.unit || !x.qty).length
+      missing: inv.items.filter(rowBad).length
     };
   }
 
@@ -882,11 +893,11 @@
       g.list.forEach((it, i) => {
         any = true;
         const tr = tb.insertRow();
-        if (!it.seg || !it.unit) tr.classList.add('missing');
+        if (rowBad(it)) tr.classList.add('missing');
         if (i === selectedIndex && (g.idx === -1 || g.idx === activePdf)) tr.classList.add('sel');
         tr.innerHTML =
           '<td>' + (i + 1) + '</td>' +
-          '<td>' + (it.seg ? esc(it.seg) : '<span class="miss">Pick</span>') + '</td>' +
+          '<td>' + (it.seg ? esc(it.seg) : segOptional() ? '<span style="color:var(--muted)" title="Optional — product not in Products sheet">—</span>' : '<span class="miss">Pick</span>') + '</td>' +
           '<td>' + esc(it.prod) + '</td>' +
           '<td>' + (it.unit ? esc(it.unit) : '<span class="miss">Pick</span>') + '</td>' +
           '<td class="num">' + (it.qty || 0) + '</td>' +
@@ -945,7 +956,7 @@
     $('txtAmount').value = q && r ? (q * r * (1 - d / 100)).toFixed(2) : '';
   }
   function validItem(it) {
-    if (!it.seg) return 'Select Segment';
+    if (!it.seg && !segOptional()) return 'Select Segment';
     if (!it.prod) return 'Select Product';
     if (!it.unit) return 'Select Unit';
     if (!it.qty) return 'Enter Qty';
@@ -987,8 +998,15 @@
     if (!inv.party) return pre + 'Party missing';
     if (!inv.company) return pre + 'Company (Billed by) missing';
     if (!its.length) return pre + 'Add items first';
-    const bad = its.findIndex(i => !i.seg || !i.unit || !i.qty);
-    if (bad >= 0) return pre + 'Row ' + (bad + 1) + ' (' + its[bad].prod + '): pick Segment / Unit / Qty — click the row to edit';
+    const bad = its.findIndex(rowBad);
+    if (bad >= 0) {
+      const it = its[bad], need = [];
+      if (!it.seg && !segOptional()) need.push('Segment');
+      if (!it.prod) need.push('Product');
+      if (!it.unit) need.push('Unit');
+      if (!it.qty) need.push('Qty');
+      return { msg: pre + 'Row ' + (bad + 1) + ' (' + (it.prod || '?') + '): fill ' + need.join(' / ') + ' — the row is opened for editing, then click ✔ Update Row', row: bad };
+    }
     return '';
   }
 
@@ -1004,7 +1022,7 @@
         const p = pdfInvoices[i];
         const inv = Object.assign({}, base, { invoiceNo: p.invoiceNo, invoiceDate: p.invoiceDate, party: savedParty(p), company: p.company });
         const e = invoiceError(inv, p.items, 'Invoice ' + p.invoiceNo);
-        if (e) { setActivePdf(i); return [null, e]; }
+        if (e) { setActivePdf(i); if (e.row !== undefined) selectRow(e.row); return [null, e.msg || e]; }
         out.push({ inv, items: p.items, pdfIndex: i });
       }
       return [out, ''];
@@ -1014,7 +1032,8 @@
       party: $('txtParty').value.trim(), company: $('txtCompany').value.trim()
     });
     const e = invoiceError(inv, items, '');
-    return e ? [null, e] : [[{ inv, items }], ''];
+    if (e && e.row !== undefined) selectRow(e.row);
+    return e ? [null, e.msg || e] : [[{ inv, items }], ''];
   }
 
   async function postInvoice(inv, its, action) {
@@ -1032,7 +1051,9 @@
     const [list, err] = collectInvoices();
     if (err) return alert(err);
     const isEdit = !!editingInvoiceNo;
-    if (list.length > 1 && !confirm('Save ' + list.length + ' invoices for Order ' + order.orderNo + '?\n\n' +
+    const noSeg = list.reduce((n, x) => n + x.items.filter(i => !i.seg).length, 0);
+    if (noSeg && list.length === 1 && !confirm(noSeg + ' row(s) have no Segment (product not in Products sheet) — Segment will be saved blank.\n\nSave invoice ' + list[0].inv.invoiceNo + '?')) return;
+    if (list.length > 1 && !confirm((noSeg ? noSeg + ' row(s) have no Segment — will be saved blank.\n\n' : '') + 'Save ' + list.length + ' invoices for Order ' + order.orderNo + '?\n\n' +
         list.map(x => '• ' + x.inv.invoiceNo + ' — ' + x.inv.company + ' (' + x.items.length + ' items)').join('\n'))) return;
     const btn = $('saveBtn');
     btn.disabled = true; btn.textContent = isEdit ? 'Updating…' : 'Saving…';
