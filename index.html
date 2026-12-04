@@ -161,7 +161,7 @@
     <h2>🧭 Step 2 · How do you want to enter this invoice?</h2>
     <div class="mode-pick">
       <button class="mode" id="modePdf" onclick="setMode('pdf')">
-        <div class="ic">📄</div><h3>Upload Invoice PDF</h3>
+        <div class="ic">📄</div><h3>Upload Invoice PDF <small style="font-weight:600;color:var(--brand)">· opens file picker</small></h3>
         <p>Company, Invoice No, Date, Products, Shipped Qty, Rate, Disc % and Amount are read from the Tally PDF. Party is taken from the Order.</p>
       </button>
       <button class="mode" id="modeManual" onclick="setMode('manual')">
@@ -173,11 +173,11 @@
 
   <!-- STEP 3a: PDF upload -->
   <div class="card hidden" id="cardPdf">
-    <h2>📄 Upload Invoice PDFs <span class="tag">Required · one or more per order</span></h2>
+    <h2>📄 Invoice PDFs <span class="tag">Required · one or more per order</span></h2>
     <label class="drop" id="dropZone">
       <input type="file" id="filePdf" accept="application/pdf" multiple class="hidden" onchange="handlePdfFiles(this.files); this.value='';">
       <div class="big">⬆️</div>
-      <div><b>Click to choose</b> or drop invoice PDFs here — you can select several at once, or add more later</div>
+      <div><b>Add more PDFs</b> — click or drop here (you can select several at once)</div>
     </label>
     <div class="link-box">
       <label for="txtPdfLinks">…or paste Google Drive links (comma / space / new line separated)</label>
@@ -408,7 +408,12 @@
   // ─── Step 2: Mode ──────────────────────────────────────────────────────────
   function setMode(m) {
     if (!order) return alert('Load the Order first');
-    if (mode && mode !== m && items.length && !confirm('Switching method will clear the current items. Continue?')) return;
+    // Same card clicked again: keep everything; for PDF just open the picker to add more
+    if (m === mode) { if (m === 'pdf') $('filePdf').click(); return; }
+    // Open the file picker right away (must happen inside the click, before any dialog)
+    const hasWork = items.length || pdfInvoices.length;
+    if (m === 'pdf' && !hasWork) $('filePdf').click();
+    if (mode && hasWork && !confirm('Switching method will clear the current items. Continue?')) return;
     mode = m;
     $('modePdf').classList.toggle('sel', m === 'pdf');
     $('modeManual').classList.toggle('sel', m === 'manual');
@@ -423,7 +428,8 @@
       lockHeader(true);
       show('cardInvoice', false); show('cardItems', false); show('cardSave', false);
       setSteps(3);
-      toast('📄 Upload the invoice PDF(s) for this order', 'loading');
+      if (hasWork) $('filePdf').click();
+      toast('📄 Choose the invoice PDF(s) — or paste Drive links below', 'loading');
     } else {
       show('cardPdf', false);
       lockHeader(false);
